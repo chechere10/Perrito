@@ -1,0 +1,251 @@
+generator client {
+  provider        = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── ENUMS ─────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  CLIENT
+}
+
+enum TripType {
+  NATIONAL
+  INTERNATIONAL
+}
+
+enum TripStatus {
+  OPEN
+  CLOSED
+  IN_PROGRESS
+  FINISHED
+  CANCELLED
+}
+
+// MealPlan enum removed — meals now stored as String[] on Trip
+
+enum ReservationStatus {
+  CONFIRMED
+  CANCELLED
+  ON_HOLD
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CARD_ONLINE
+  OTHER
+}
+
+enum PaymentVerification {
+  VERIFIED
+  PENDING_VERIFICATION
+  REJECTED
+}
+
+// ─── USUARIOS ──────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String
+  role          Role      @default(CLIENT)
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  client        Client?
+  admin         Admin?
+  accounts      Account[]
+  sessions      Session[]
+  notifications Notification[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── ADMIN ─────────────────────────────────────────
+
+model Admin {
+  id       String  @id @default(cuid())
+  userId   String  @unique
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName String
+  phone    String?
+
+  payments Payment[] @relation("RegisteredByAdmin")
+}
+
+// ─── CLIENTES ──────────────────────────────────────
+
+model Client {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName  String
+  document  String   @unique // Cédula, DNI, Pasaporte
+  phone     String
+  address   String?
+  notes     String?  @db.Text // Notas internas del admin
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  reservations Reservation[]
+}
+
+// ─── VIAJES ────────────────────────────────────────
+
+model Trip {
+  id                 String     @id @default(cuid())
+  name               String
+  destination        String
+  country            String
+  type               TripType
+  departureDate      DateTime
+  returnDate         DateTime
+  hotel              String
+  hotelStars         Int        @default(3)
+  meals              String[]   @default([])
+  includesTours      Boolean    @default(false)
+  pricePerPerson     Decimal    @db.Decimal(10, 2)
+  maxCapacity        Int
+  status             TripStatus @default(OPEN)
+  description        String?    @db.Text
+  itinerary          String?    @db.Text
+  enrollmentDeadline DateTime?
+  coverImage         String?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  tours        Tour[]
+  images       TripImage[]
+  reservations Reservation[]
+}
+
+model Tour {
+  id          String      @id @default(cuid())
+  tripId      String
+  trip        Trip        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  dayNumber   Int         @default(1)
+  name        String
+  description String?     @db.Text
+  included    Boolean     @default(true)
+  extraCost   Decimal?    @db.Decimal(10, 2)
+  images      TourImage[]
+}
+
+model TourImage {
+  id     String  @id @default(cuid())
+  tourId String
+  tour   Tour    @relation(fields: [tourId], references: [id], onDelete: Cascade)
+  url    String
+  alt    String?
+  order  Int     @default(0)
+}
+
+model TripImage {
+  id     String  @id @default(cuid())
+  tripId String
+  trip   Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  url    String
+  alt    String?
+  order  Int     @default(0)
+}
+
+// ─── RESERVACIONES ─────────────────────────────────
+
+model Reservation {
+  id                String            @id @default(cuid())
+  clientId          String
+  client            Client            @relation(fields: [clientId], references: [id])
+  tripId            String
+  trip              Trip              @relation(fields: [tripId], references: [id])
+  agreedPrice       Decimal           @db.Decimal(10, 2)
+  totalPaid         Decimal           @default(0) @db.Decimal(10, 2)
+  remainingBalance  Decimal           @db.Decimal(10, 2)
+  paymentStatus     PaymentStatus     @default(PENDING)
+  reservationStatus ReservationStatus @default(CONFIRMED)
+  notes             String?           @db.Text
+  enrolledAt        DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  payments Payment[]
+
+  @@unique([clientId, tripId])
+}
+
+// ─── PAGOS / ABONOS ───────────────────────────────
+
+model Payment {
+  id              String              @id @default(cuid())
+  reservationId   String
+  reservation     Reservation         @relation(fields: [reservationId], references: [id])
+  amount          Decimal             @db.Decimal(10, 2)
+  paymentDate     DateTime            @default(now())
+  method          PaymentMethod
+  reference       String?
+  receiptUrl      String?
+  verification    PaymentVerification @default(PENDING_VERIFICATION)
+  registeredById  String?
+  registeredBy    Admin?              @relation("RegisteredByAdmin", fields: [registeredById], references: [id])
+  stripePaymentId String?
+  notes           String?             @db.Text
+  createdAt       DateTime            @default(now())
+}
+
+// ─── NOTIFICACIONES ────────────────────────────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String   @db.Text
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
